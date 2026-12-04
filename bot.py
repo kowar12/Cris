@@ -1,6 +1,11 @@
 import asyncio
 import logging
 import os
+from dotenv import load_dotenv
+
+# Загружаем токен из файла .env
+load_dotenv()
+
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
 from aiogram.types import Message, CallbackQuery, LabeledPrice, PreCheckoutQuery
@@ -9,7 +14,6 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
 # --- НАСТРОЙКИ ---
-# Токен теперь берется из переменных окружения Render (безопасность!)
 BOT_TOKEN = os.environ.get("BOT_TOKEN") 
 OWNER_ID = 6564750882
 
@@ -26,7 +30,8 @@ class GiftState(StatesGroup):
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
     builder = InlineKeyboardBuilder()
-    builder.button(text="🧸 Мишка (27 ⭐)", callback_data="gift_bear")
+    # ТУТ ИЗМЕНЕНА ЦЕНА МИШКИ НА 15
+    builder.button(text="🧸 Мишка (15 ⭐)", callback_data="gift_bear")
     builder.button(text="❤️ Сердце (27 ⭐)", callback_data="gift_heart")
     builder.button(text="🌹 Роза (50 ⭐)", callback_data="gift_rose")
     builder.button(text="💍 Кольцо (130 ⭐)", callback_data="gift_ring")
@@ -46,7 +51,8 @@ async def cmd_start(message: Message):
 async def select_gift(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     
-    if callback.data == "gift_bear": price, name = 27, "Мишка"
+    # ТУТ ИЗМЕНЕНА ЦЕНА МИШКИ НА 15
+    if callback.data == "gift_bear": price, name = 15, "Мишка"
     elif callback.data == "gift_heart": price, name = 27, "Сердце"
     elif callback.data == "gift_rose": price, name = 50, "Роза"
     elif callback.data == "gift_ring": price, name = 130, "Кольцо"
