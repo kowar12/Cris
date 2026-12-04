@@ -15,26 +15,23 @@ from aiogram.fsm.state import State, StatesGroup
 # --- НАСТРОЙКИ ---
 BOT_TOKEN = os.environ.get("BOT_TOKEN") 
 OWNER_ID = 6564750882
+API_ID = 1234567 # ЗАМЕНИ НА СВОЙ
+API_HASH = "твой_api_hash" # ЗАМЕНИ НА СВОЙ
 
 logging.basicConfig(level=logging.INFO)
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
+# --- TELEthon для поиска юзернейма ---
+from telethon import TelegramClient
+from telethon.errors import UsernameNotOccupiedError, UsernameInvalidError
+
+# Создаем клиент Telethon (он будет работать от имени обычного аккаунта, но в памяти)
+telethon_client = TelegramClient('anon', API_ID, API_HASH)
+
 class GiftState(StatesGroup):
     waiting_for_text = State()       
     waiting_for_username = State()   
-
-# --- КОМАНДА ДЛЯ ПРОСМОТРА ID (оставил для инфы) ---
-@dp.message(Command("gifts"))
-async def cmd_gifts(message: Message):
-    try:
-        gifts = await bot.get_available_gifts()
-        text = "Доступные подарки:\n"
-        for gift in gifts.gifts:
-            text += f"ID: `{gift.id}` | {gift.sticker.emoji} | Цена: {gift.star_count}⭐\n"
-        await message.answer(text, parse_mode="Markdown")
-    except Exception as e:
-        await message.answer(f"Ошибка: {e}")
 
 # --- СТАРТ ---
 @dp.message(Command("start"))
@@ -54,43 +51,18 @@ async def cmd_start(message: Message):
     )
     await message.answer(text=text, parse_mode="Markdown", reply_markup=builder.as_markup())
 
-# --- ВЫБОР ПОДАРКА С АВТОПОИСКОМ ID ---
+# --- ВЫБОР ПОДАРКА ---
 @dp.callback_query(F.data.startswith("gift_"))
 async def select_gift(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     
-    # 1. Определяем, что выбрал юзер (эмодзи и цену)
-    if callback.data == "gift_bear": 
-        price, name, target_emoji = 15, "Мишка", "🧸"
-    elif callback.data == "gift_heart": 
-        price, name, target_emoji = 27, "Сердце", "❤️"
-    elif callback.data == "gift_rose": 
-        price, name, target_emoji = 50, "Роза", "🌹"
-    elif callback.data == "gift_ring": 
-        price, name, target_emoji = 130, "Кольцо", "💍"
-    else: 
-        return
+    if callback.data == "gift_bear": price, name, target_emoji = 15, "Мишка", "🧸"
+    elif callback.data == "gift_heart": price, name, target_emoji = 27, "Сердце", "❤️"
+    elif callback.data == "gift_rose": price, name, target_emoji = 50, "Роза", "🌹"
+    elif callback.data == "gift_ring": price, name, target_emoji = 130, "Кольцо", "💍"
+    else: return
 
-    # 2. Запрашиваем актуальный список подарков у Telegram
-    try:
-        gifts_response = await bot.get_available_gifts()
-    except Exception as e:
-        await callback.message.answer(f"Ошибка при получении подарков: {e}")
-        return
-
-    # 3. Ищем нужный ID по эмодзи
-    real_gift_id = None
-    for gift in gifts_response.gifts:
-        if gift.sticker.emoji == target_emoji:
-            real_gift_id = gift.id
-            break
-
-    if not real_gift_id:
-        await callback.message.answer(f"Ошибка: подарок с эмодзи {target_emoji} не найден в магазине Telegram.")
-        return
-
-    # 4. Сохраняем реальный ID и идем дальше
-    await state.update_data(gift_name=name, gift_price=price, gift_id=real_gift_id)
+    await state.update_data(gift_name=name, gift_price=price, target_emoji=target_emoji)
     
     await callback.message.answer(
         f"Ты выбрал: *{name}* за {price} ⭐.\n\nШаг 1. Напиши текст открытки:", 
@@ -115,39 +87,52 @@ async def process_self(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     data = await state.get_data()
     
+    gifts_response = await bot.get_available_gifts()
+    real_gift_id = next((g.id for g in gifts_response.gifts if g.sticker.emoji == data['target_emoji']), None)
+    
     prices = [LabeledPrice(label=f"Подарок: {data['gift_name']}", amount=data['gift_price'])] 
     
     await callback.message.answer_invoice(
         title=f"Подарок от CR7",
         description=f"Вы дарите: {data['gift_name']}\nТекст: {data['gift_text']}\nКому: Себе",
-        payload=f"gift_{data['gift_id']}_{callback.from_user.id}",
+        payload=f"gift_{real_gift_id}_{callback.from_user.id}",
         provider_token="", 
         currency="XTR", 
         prices=prices
     )
 
-# --- ДРУГОМУ ---
+# --- ДРУГОМУ (ИСПОЛЬЗУЕМ TELETHON ДЛЯ ПОИСКА ID) ---
 @dp.callback_query(F.data == "to_other")
 async def process_other(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
-    await callback.message.answer("Напиши **цифровой ID** человека (не юзернейм, а число):", parse_mode="Markdown")
+    await callback.message.answer("Напиши **@юзернейм** человека, кому подарить (например, `@username`):", parse_mode="Markdown")
     await state.set_state(GiftState.waiting_for_username)
 
 @dp.message(GiftState.waiting_for_username)
 async def process_username(message: Message, state: FSMContext):
+    username = message.text.replace("@", "").strip()
+    data = await state.get_data()
+    
+    # Ищем ID через Telethon
     try:
-        recipient_id = int(message.text.strip())
-    except ValueError:
-        await message.answer("Ошибка! Нужно ввести именно цифры (ID). Попробуй еще раз.")
+        entity = await telethon_client.get_entity(username)
+        recipient_id = entity.id
+    except (UsernameNotOccupiedError, UsernameInvalidError):
+        await message.answer("❌ Ошибка: такого юзернейма не существует. Проверь и попробуй снова.")
+        return
+    except Exception as e:
+        await message.answer(f"❌ Ошибка при поиске: {e}")
         return
 
-    data = await state.get_data()
+    gifts_response = await bot.get_available_gifts()
+    real_gift_id = next((g.id for g in gifts_response.gifts if g.sticker.emoji == data['target_emoji']), None)
+
     prices = [LabeledPrice(label=f"Подарок: {data['gift_name']}", amount=data['gift_price'])] 
     
     await message.answer_invoice(
         title=f"Подарок от CR7",
-        description=f"Вы дарите: {data['gift_name']}\nТекст: {data['gift_text']}\nКому: ID {recipient_id}",
-        payload=f"gift_{data['gift_id']}_{recipient_id}",
+        description=f"Вы дарите: {data['gift_name']}\nТекст: {data['gift_text']}\nКому: @{username}",
+        payload=f"gift_{real_gift_id}_{recipient_id}",
         provider_token="", 
         currency="XTR", 
         prices=prices
@@ -158,7 +143,7 @@ async def process_username(message: Message, state: FSMContext):
 async def pre_checkout(pre_checkout_q: PreCheckoutQuery):
     await pre_checkout_q.answer(ok=True)
 
-# --- РЕАЛЬНЫЙ ТЕСТ ОПЛАТЫ И ОТПРАВКИ ---
+# --- УСПЕШНАЯ ОПЛАТА ---
 @dp.message(F.successful_payment)
 async def successful_payment(message: Message, state: FSMContext):
     status_msg = await message.answer("⏳ Ожидайте, скоро отправим вам подарок...")
@@ -174,21 +159,21 @@ async def successful_payment(message: Message, state: FSMContext):
         gift_text = data.get('gift_text', 'Подарок от CR7')
         
         try:
-            await bot.send_gift(
-                user_id=recipient_id,
-                gift_id=gift_id,
-                text=gift_text
-            )
+            await bot.send_gift(user_id=recipient_id, gift_id=gift_id, text=gift_text)
             await status_msg.edit_text("✅ Подарок успешно отправлен! Проверьте профиль.")
         except Exception as e:
-            await status_msg.edit_text(f"❌ Ошибка при отправке подарка: {e}")
-            await bot.send_message(OWNER_ID, f"Ошибка sendGift: {e}\nЮзер: {message.from_user.id}")
+            await status_msg.edit_text(f"❌ Ошибка: {e}")
     else:
-        await status_msg.edit_text("✅ Оплата прошла, но произошла ошибка с данными (payload).")
+        await status_msg.edit_text("✅ Оплата прошла, но данные повреждены.")
     
     await state.clear()
 
 async def main():
+    # Запускаем Telethon перед стартом бота
+    print("Подключение Telethon...")
+    await telethon_client.start()
+    print("Telethon готов!")
+    
     print("Бот запущен...")
     await dp.start_polling(bot)
 
