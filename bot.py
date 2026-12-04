@@ -24,7 +24,7 @@ class GiftState(StatesGroup):
     waiting_for_text = State()       
     waiting_for_username = State()   
 
-# --- КОМАНДА ДЛЯ ПРОСМОТРА ID ПОДАРКОВ ---
+# --- КОМАНДА ДЛЯ ПРОСМОТРА ID (оставил для инфы) ---
 @dp.message(Command("gifts"))
 async def cmd_gifts(message: Message):
     try:
@@ -34,7 +34,7 @@ async def cmd_gifts(message: Message):
             text += f"ID: `{gift.id}` | {gift.sticker.emoji} | Цена: {gift.star_count}⭐\n"
         await message.answer(text, parse_mode="Markdown")
     except Exception as e:
-        await message.answer(f"Ошибка при получении списка: {e}")
+        await message.answer(f"Ошибка: {e}")
 
 # --- СТАРТ ---
 @dp.message(Command("start"))
@@ -54,19 +54,43 @@ async def cmd_start(message: Message):
     )
     await message.answer(text=text, parse_mode="Markdown", reply_markup=builder.as_markup())
 
-# --- ВЫБОР ПОДАРКА ---
+# --- ВЫБОР ПОДАРКА С АВТОПОИСКОМ ID ---
 @dp.callback_query(F.data.startswith("gift_"))
 async def select_gift(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     
-    # ВНИМАНИЕ! ЗАМЕНИ ЭТИ ID НА РЕАЛЬНЫЕ ИЗ КОМАНДЫ /gifts
-    if callback.data == "gift_bear": price, name, gift_id = 15, "Мишка", "5170233102089322953" 
-    elif callback.data == "gift_heart": price, name, gift_id = 27, "Сердце", "5170145012310081615" 
-    elif callback.data == "gift_rose": price, name, gift_id = 50, "Роза", "5168043875654172773" 
-    elif callback.data == "gift_ring": price, name, gift_id = 130, "Кольцо", "5170690322832818290" 
-    else: return
+    # 1. Определяем, что выбрал юзер (эмодзи и цену)
+    if callback.data == "gift_bear": 
+        price, name, target_emoji = 15, "Мишка", "🧸"
+    elif callback.data == "gift_heart": 
+        price, name, target_emoji = 27, "Сердце", "❤️"
+    elif callback.data == "gift_rose": 
+        price, name, target_emoji = 50, "Роза", "🌹"
+    elif callback.data == "gift_ring": 
+        price, name, target_emoji = 130, "Кольцо", "💍"
+    else: 
+        return
 
-    await state.update_data(gift_name=name, gift_price=price, gift_id=gift_id)
+    # 2. Запрашиваем актуальный список подарков у Telegram
+    try:
+        gifts_response = await bot.get_available_gifts()
+    except Exception as e:
+        await callback.message.answer(f"Ошибка при получении подарков: {e}")
+        return
+
+    # 3. Ищем нужный ID по эмодзи
+    real_gift_id = None
+    for gift in gifts_response.gifts:
+        if gift.sticker.emoji == target_emoji:
+            real_gift_id = gift.id
+            break
+
+    if not real_gift_id:
+        await callback.message.answer(f"Ошибка: подарок с эмодзи {target_emoji} не найден в магазине Telegram.")
+        return
+
+    # 4. Сохраняем реальный ID и идем дальше
+    await state.update_data(gift_name=name, gift_price=price, gift_id=real_gift_id)
     
     await callback.message.answer(
         f"Ты выбрал: *{name}* за {price} ⭐.\n\nШаг 1. Напиши текст открытки:", 
@@ -137,7 +161,6 @@ async def pre_checkout(pre_checkout_q: PreCheckoutQuery):
 # --- РЕАЛЬНЫЙ ТЕСТ ОПЛАТЫ И ОТПРАВКИ ---
 @dp.message(F.successful_payment)
 async def successful_payment(message: Message, state: FSMContext):
-    # 1. СРАЗУ ПИШЕМ ОЖИДАНИЕ
     status_msg = await message.answer("⏳ Ожидайте, скоро отправим вам подарок...")
     
     payload = message.successful_payment.invoice_payload
@@ -151,20 +174,14 @@ async def successful_payment(message: Message, state: FSMContext):
         gift_text = data.get('gift_text', 'Подарок от CR7')
         
         try:
-            # 2. ВЫЗОВ ОФИЦИАЛЬНОГО МЕТОДА ДЛЯ ДАРЕНИЯ
             await bot.send_gift(
                 user_id=recipient_id,
                 gift_id=gift_id,
                 text=gift_text
             )
-            
-            # 3. ЕСЛИ ВСЕ ОК — МЕНЯЕМ СООБЩЕНИЕ
             await status_msg.edit_text("✅ Подарок успешно отправлен! Проверьте профиль.")
-            
         except Exception as e:
-            # 4. ЕСЛИ ОШИБКА — ПИШЕМ ПРЯМО В ЧАТ (чтобы ты видел, в чем дело)
             await status_msg.edit_text(f"❌ Ошибка при отправке подарка: {e}")
-            # И тебе в личку для логов
             await bot.send_message(OWNER_ID, f"Ошибка sendGift: {e}\nЮзер: {message.from_user.id}")
     else:
         await status_msg.edit_text("✅ Оплата прошла, но произошла ошибка с данными (payload).")
