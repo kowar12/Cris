@@ -7,45 +7,29 @@ load_dotenv()
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
-from aiogram.types import Message, CallbackQuery, LabeledPrice, PreCheckoutQuery, BusinessConnection
+from aiogram.types import Message, CallbackQuery, LabeledPrice, PreCheckoutQuery
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
 # --- НАСТРОЙКИ ---
-BOT_TOKEN = os.environ.get("BOT_TOKEN") 
+BOT_TOKEN = "9001864158:AAF1uZdSGZMDvzhyOVRTtVEZBRbC0IcD-Cc" 
 OWNER_ID = 6564750882
 
 logging.basicConfig(level=logging.INFO)
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
-BUSINESS_CONNECTION_ID = None
-
 class GiftState(StatesGroup):
     waiting_for_text = State()       
     waiting_for_username = State()   
-
-# --- ЛОВИМ ПОДКЛЮЧЕНИЕ И ПРОВЕРЯЕМ ПРАВА ---
-@dp.business_connection()
-async def handle_business_connection(connection: BusinessConnection):
-    global BUSINESS_CONNECTION_ID
-    BUSINESS_CONNECTION_ID = connection.id
-    
-    # Проверяем, дал ли Telegram права на перевод звезд
-    rights = connection.rights
-    if rights and rights.can_transfer_stars:
-        print("✅ Бот подключен! Права на подарки ПОЛУЧЕНЫ.")
-        await bot.send_message(OWNER_ID, "✅ Бот подключен! Права на подарки ПОЛУЧЕНЫ. Можно тестировать.")
-    else:
-        print("⚠️ Бот подключен, но права на подарки ОГРАНИЧЕНЫ Telegram.")
-        await bot.send_message(OWNER_ID, "⚠️ Бот подключен, но Telegram временно ограничил права на подарки. Ждем, пока ограничение спадет.")
 
 # --- СТАРТ ---
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
     builder = InlineKeyboardBuilder()
-    builder.button(text="🧸 Мишка (15 ⭐)", callback_data="gift_bear")
+    # ЦЕНА ИЗМЕНЕНА НА 1 ЗВЕЗДУ
+    builder.button(text="🧸 Мишка (1 ⭐)", callback_data="gift_bear")
     builder.button(text="❤️ Сердце (27 ⭐)", callback_data="gift_heart")
     builder.button(text="🌹 Роза (50 ⭐)", callback_data="gift_rose")
     builder.button(text="💍 Кольцо (130 ⭐)", callback_data="gift_ring")
@@ -64,7 +48,8 @@ async def cmd_start(message: Message):
 async def select_gift(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     
-    if callback.data == "gift_bear": price, name, target_emoji = 15, "Мишка", "🧸"
+    # ЦЕНА МИШКИ ИЗМЕНЕНА НА 1
+    if callback.data == "gift_bear": price, name, target_emoji = 1, "Мишка", "🧸"
     elif callback.data == "gift_heart": price, name, target_emoji = 27, "Сердце", "❤️"
     elif callback.data == "gift_rose": price, name, target_emoji = 50, "Роза", "🌹"
     elif callback.data == "gift_ring": price, name, target_emoji = 130, "Кольцо", "💍"
@@ -78,7 +63,7 @@ async def select_gift(callback: CallbackQuery, state: FSMContext):
     )
     await state.set_state(GiftState.waiting_for_text)
 
-# --- ТЕКСТ И ВЫБОР КОМУ ---
+# --- ТЕКСТ ---
 @dp.message(GiftState.waiting_for_text)
 async def process_text(message: Message, state: FSMContext):
     await state.update_data(gift_text=message.text)
@@ -98,6 +83,10 @@ async def process_self(callback: CallbackQuery, state: FSMContext):
     gifts_response = await bot.get_available_gifts()
     real_gift_id = next((g.id for g in gifts_response.gifts if g.sticker.emoji == data['target_emoji']), None)
     
+    if not real_gift_id:
+        await callback.message.answer("Ошибка: подарок не найден.")
+        return
+
     prices = [LabeledPrice(label=f"Подарок: {data['gift_name']}", amount=data['gift_price'])] 
     
     await callback.message.answer_invoice(
@@ -125,10 +114,10 @@ async def process_username(message: Message, state: FSMContext):
 async def pre_checkout(pre_checkout_q: PreCheckoutQuery):
     await pre_checkout_q.answer(ok=True)
 
-# --- ОТПРАВКА ---
+# --- ОТПРАВКА С БАЛАНСА БОТА ---
 @dp.message(F.successful_payment)
 async def successful_payment(message: Message, state: FSMContext):
-    status_msg = await message.answer("⏳ Ожидайте, скоро отправим вам подарок...")
+    status_msg = await message.answer("⏳ Ожидайте, отправляем подарок...")
     
     payload = message.successful_payment.invoice_payload
     parts = payload.split("_")
@@ -140,32 +129,23 @@ async def successful_payment(message: Message, state: FSMContext):
         data = await state.get_data()
         gift_text = data.get('gift_text', 'Подарок от CR7')
         
-        if not BUSINESS_CONNECTION_ID:
-            await status_msg.edit_text("❌ Ошибка: бот не подключен к бизнес-аккаунту.")
-            return
-            
         try:
             await bot.send_gift(
                 user_id=recipient_id,
                 gift_id=gift_id,
-                text=gift_text,
-                business_connection_id=BUSINESS_CONNECTION_ID 
+                text=gift_text
             )
             await status_msg.edit_text("✅ Подарок успешно отправлен! Проверьте профиль.")
         except Exception as e:
-            error_text = str(e)
-            if "BOT_ACCESS_FORBIDDEN" in error_text or "temporary" in error_text.lower():
-                 await status_msg.edit_text("❌ Ошибка: Telegram временно запретил бизнес-ботам отправлять подарки. Попробуйте позже.")
-            else:
-                 await status_msg.edit_text(f"❌ Ошибка при отправке: {e}")
-            await bot.send_message(OWNER_ID, f"Ошибка sendGift: {e}\nЮзер: {message.from_user.id}")
+            await status_msg.edit_text(f"❌ Ошибка: {e}")
     else:
-        await status_msg.edit_text("✅ Оплата прошла, но произошла ошибка с данными.")
+        await status_msg.edit_text("✅ Оплата прошла, но ошибка данных.")
     
     await state.clear()
 
 async def main():
     print("Бот запущен...")
+    await bot.delete_webhook(drop_pending_updates=True)
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
