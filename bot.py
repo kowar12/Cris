@@ -20,19 +20,26 @@ logging.basicConfig(level=logging.INFO)
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
-# Глобальная переменная для хранения ID бизнес-подключения
 BUSINESS_CONNECTION_ID = None
 
 class GiftState(StatesGroup):
     waiting_for_text = State()       
     waiting_for_username = State()   
 
-# --- ЛОВИМ ПОДКЛЮЧЕНИЕ К БИЗНЕС-АККАУНТУ ---
+# --- ЛОВИМ ПОДКЛЮЧЕНИЕ И ПРОВЕРЯЕМ ПРАВА ---
 @dp.business_connection()
 async def handle_business_connection(connection: BusinessConnection):
     global BUSINESS_CONNECTION_ID
     BUSINESS_CONNECTION_ID = connection.id
-    print(f"✅ Бот подключен к бизнес-аккаунту! ID: {BUSINESS_CONNECTION_ID}")
+    
+    # Проверяем, дал ли Telegram права на перевод звезд
+    rights = connection.rights
+    if rights and rights.can_transfer_stars:
+        print("✅ Бот подключен! Права на подарки ПОЛУЧЕНЫ.")
+        await bot.send_message(OWNER_ID, "✅ Бот подключен! Права на подарки ПОЛУЧЕНЫ. Можно тестировать.")
+    else:
+        print("⚠️ Бот подключен, но права на подарки ОГРАНИЧЕНЫ Telegram.")
+        await bot.send_message(OWNER_ID, "⚠️ Бот подключен, но Telegram временно ограничил права на подарки. Ждем, пока ограничение спадет.")
 
 # --- СТАРТ ---
 @dp.message(Command("start"))
@@ -52,7 +59,7 @@ async def cmd_start(message: Message):
     )
     await message.answer(text=text, parse_mode="Markdown", reply_markup=builder.as_markup())
 
-# --- ВЫБОР ПОДАРКА (Автопоиск ID) ---
+# --- ВЫБОР ПОДАРКА ---
 @dp.callback_query(F.data.startswith("gift_"))
 async def select_gift(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
@@ -102,7 +109,7 @@ async def process_self(callback: CallbackQuery, state: FSMContext):
         prices=prices
     )
 
-# --- ДРУГОМУ (по юзернейму) ---
+# --- ДРУГОМУ ---
 @dp.callback_query(F.data == "to_other")
 async def process_other(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
@@ -111,15 +118,6 @@ async def process_other(callback: CallbackQuery, state: FSMContext):
 
 @dp.message(GiftState.waiting_for_username)
 async def process_username(message: Message, state: FSMContext):
-    username = message.text.strip()
-    data = await state.get_data()
-    
-    # Временное решение: просим ввести цифровой ID, если бизнес-подключение не сработает
-    await message.answer("⏳ Ищем получателя...")
-    
-    # Для теста мы будем использовать ID того, кто оплачивает, если не найдем юзернейм
-    # (В реальности тут нужен Telethon, но мы его убрали для простоты)
-    
     await message.answer("⚠️ Пока что функция подарка другому человеку в разработке. Пожалуйста, выбери 'Подарить себе' для теста.")
 
 # --- ОПЛАТА ---
@@ -127,7 +125,7 @@ async def process_username(message: Message, state: FSMContext):
 async def pre_checkout(pre_checkout_q: PreCheckoutQuery):
     await pre_checkout_q.answer(ok=True)
 
-# --- УСПЕШНАЯ ОПЛАТА И ОТПРАВКА С БИЗНЕС-АККАУНТА ---
+# --- ОТПРАВКА ---
 @dp.message(F.successful_payment)
 async def successful_payment(message: Message, state: FSMContext):
     status_msg = await message.answer("⏳ Ожидайте, скоро отправим вам подарок...")
@@ -143,11 +141,10 @@ async def successful_payment(message: Message, state: FSMContext):
         gift_text = data.get('gift_text', 'Подарок от CR7')
         
         if not BUSINESS_CONNECTION_ID:
-            await status_msg.edit_text("❌ Ошибка: бот не подключен к бизнес-аккаунту. Включите Secretary Mode в BotFather и подключите бота в настройках Telegram Business.")
+            await status_msg.edit_text("❌ Ошибка: бот не подключен к бизнес-аккаунту.")
             return
             
         try:
-            # Передаем business_connection_id, чтобы списать звезды с аккаунта
             await bot.send_gift(
                 user_id=recipient_id,
                 gift_id=gift_id,
