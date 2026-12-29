@@ -17,9 +17,9 @@ logging.basicConfig(
     handlers=[logging.StreamHandler(sys.stdout)],
 )
 
-ADMIN_IDS = [5658244950, 6564750882]
-BOT_TOKEN = "9039602119:AAHp7GbSCO7Wxs17eJjoSbltS6qFnZ0Svsw"
-REF_LINK = "https://t.me/giftfreero_bot?start=sDgQw4ZSxL0JZE"
+ADMIN_IDS = []
+BOT_TOKEN = ""
+REF_LINK = ""
 
 win_chance = 0.0
 is_bot_enabled = True
@@ -37,16 +37,11 @@ def get_admin_keyboard():
     return builder.as_markup()
 
 def find_photo_by_prefix(prefixes: tuple) -> str | None:
-    try:
-        base_dir = os.path.dirname(os.path.abspath(__file__))
-        valid_extensions = ('.jpg', '.jpeg', '.png', '.webp')
-        for f in os.listdir(base_dir):
-            if os.path.isfile(os.path.join(base_dir, f)) and f.lower().endswith(valid_extensions):
-                if f.lower().startswith(prefixes):
-                    return os.path.join(base_dir, f)
-        return None
-    except Exception:
-        return None
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    return next(
+        (os.path.join(base_dir, f) for f in os.listdir(base_dir) if f.lower().startswith(prefixes)),
+        None,
+    )
 
 @dp.message(Command("start", "admin"))
 async def admin_menu(message: types.Message):
